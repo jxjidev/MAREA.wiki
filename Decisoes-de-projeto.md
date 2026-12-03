@@ -91,8 +91,35 @@ encontrou foi a análise estática, apontando "esta função espera 1 argumento,
 2 foram fornecidos".
 
 **A lição:** o passo final planejado, remover os valores padrão e tornar o
-parâmetro obrigatório, não foi executado. Ele teria quebrado os testes em
-qualquer ponto esquecido. Vale fazer.
+parâmetro obrigatório, ficou pendente. Ele teria quebrado os testes em qualquer
+ponto esquecido.
+
+**Feito depois, e com uma correção de rota.** Remover o valor padrão sozinho
+pioraria a situação. No Prisma, um campo `undefined` dentro de um `where` não
+filtra por nada: ele é **removido do filtro**, e
+`findMany({ where: { usuarioId: undefined } })` devolve as linhas de todos os
+usuários. O valor padrão ao menos confinava o esquecimento a uma conta. Então as
+25 funções perderam o padrão e ganharam `exigirUsuario(usuarioId)` como primeira
+linha, que lança erro quando o identificador não vem. O esquecimento virou
+exceção imediata em vez de consulta sem filtro.
+
+No mesmo movimento, `servicos/push.js` ganhou `CONTA_DOS_LEMBRETES`. O agendador
+sempre atendeu somente a conta de demonstração, mas por omissão, apoiado no valor
+padrão. Agora é declaração, com teste verificando qual conta ele consulta.
+
+**E o parametro obrigatorio achou mais do que se esperava.** Três testes
+falharam de imediato, porque chamavam `anotarSinalizacoes` com um argumento só.
+O motivo da falha, porém, era pior que a falha. A função tem um `try/catch` que
+devolve 0, para que uma falha de escrita no histórico não derrube a listagem de
+alertas. Esse `catch` engolia também o erro da guarda, transformando um erro de
+programação em "nenhuma sinalização gravada", em silêncio. A validação subiu para
+antes do `try`, e a guarda mudou de lugar: virou `dominio/usuario.js`, importada
+tanto pela camada de dados quanto pelo `app.js`, em vez de duas cópias.
+
+Havia ainda um teste chamado "sem usuário informado, recai no padrão da camada de
+dados". Ele afirmava exatamente o comportamento que estava sendo removido. Passou
+a afirmar o oposto: que a operação é recusada e que a camada de dados não chega a
+ser tocada.
 
 ## Deploy é manual
 
@@ -158,6 +185,36 @@ arquivo começa com `%PDF-` e tem mais de mil bytes. O gráfico saía **em branc
 porque o traçado precisa de dois pontos, e o teste passava.
 
 Nos dois casos o teste existia, era verde, e não garantia o que o nome prometia.
+
+## O nginx encaminha tudo ao Express
+
+Os cabeçalhos de segurança subiram, e um `curl` na `/` não mostrou nenhum deles.
+A causa: o nginx tinha `location /` servindo o `public/` do disco com
+`try_files`, e só `location /api/` ia para o Express. O helmet nunca tocava na
+`index.html`.
+
+A CSP estava presente exatamente onde não serve, nas respostas JSON, e ausente
+no documento HTML, que é o único lugar onde ela restringe o carregamento de
+script.
+
+Duas correções eram possíveis: repetir os cabeçalhos num `add_header` do nginx,
+ou mandar o `location /` para o Express, que já serve o `public/` com helmet.
+Escolhemos a segunda. A primeira criaria duas fontes para a mesma verdade, que
+divergiriam na primeira mudança. A segunda mantém a política no repositório,
+versionada e coberta por `app.cabecalhos.test.js`, que agora verifica a
+`index.html` além dos arquivos estáticos.
+
+O custo: o nginx entregava os estáticos com `sendfile`, direto do disco, e agora
+eles passam pelo Node. Em escala isso pesaria. Com um usuário de demonstração e
+quatro avaliadores, não.
+
+Perdemos também o fallback `try_files $uri $uri/ /index.html`. Foi verificado
+antes: não há `pushState` nem roteamento no cliente, todo caminho que o app usa
+é arquivo real. O fallback só devolveria a página com status 200 numa URL
+digitada errada, o que é pior que um 404 honesto.
+
+O bloco de proxy virou `snippets/marea-proxy.conf`, incluído pelos quatro
+`location`, em vez de quatro cópias das mesmas seis linhas.
 
 ## Convenções
 

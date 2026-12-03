@@ -35,6 +35,13 @@ que parametriza.
 **Cabeçalhos.** `helmet` com CSP, `X-Frame-Options`, `X-Content-Type-Options`,
 `Referrer-Policy` e HSTS. O `X-Powered-By` está desligado.
 
+Esses cabeçalhos valem para **todas** as respostas, inclusive a `index.html`.
+Isso não era verdade quando eles subiram: o nginx servia os arquivos estáticos
+direto do disco e só encaminhava `/api/` ao Express, então a CSP chegava nas
+respostas JSON, onde ela quase não protege nada, e faltava no documento HTML,
+que é o único lugar onde ela decide de onde o navegador pode carregar script.
+Ver "O nginx encaminha tudo ao Express" nas decisões de projeto.
+
 ## Limite de tentativas
 
 Janela de 15 minutos. Dez falhas por conta, sessenta por origem. Só falhas
