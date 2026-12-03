@@ -161,11 +161,21 @@ decisão precisa ser revista.
 ## A CSP aceita código embutido, e isso está escrito
 
 A política fecha tudo em `'self'`, mas `script-src` inclui `'unsafe-inline'`,
-porque a página tem script embutido e 28 atributos `onclick`. Isso bloqueia
-script externo e conexão para fora, mas não protege contra injeção inline.
+porque a página tem script embutido e dezenas de atributos `onclick`. Isso
+bloqueia script externo e conexão para fora, mas não protege contra injeção
+inline. A contagem exata fica de fora deste texto de propósito: ela mudou na
+primeira funcionalidade nova e ia envelhecer de novo.
 
 Existe teste que **afirma** essa limitação, justamente para que ninguém leia a
 presença de uma CSP e conclua mais proteção do que existe.
+
+Há um efeito colateral que vale conhecer antes de mexer na página. O script é um
+`<script type="module">`, e função declarada em módulo não vai para o escopo
+global. Como `onclick` em atributo HTML só enxerga o global, existe um
+`Object.assign(window, { ... })` no fim do arquivo listando as funções chamadas
+pelos atributos. Quem acrescenta um botão e esquece dessa lista entrega um botão
+que não faz nada, e nenhum teste de backend acusa. Tornar a CSP rigorosa elimina
+os atributos e, junto com eles, a necessidade dessa lista.
 
 ## Erro de cliente devolve status de cliente
 
@@ -215,6 +225,40 @@ digitada errada, o que é pior que um 404 honesto.
 
 O bloco de proxy virou `snippets/marea-proxy.conf`, incluído pelos quatro
 `location`, em vez de quatro cópias das mesmas seis linhas.
+
+## A conta é apagada de verdade, e a senha é pedida de novo
+
+O RF16 exige exclusão definitiva dos dados. Duas decisões moldaram a
+implementação.
+
+A primeira foi deixar o apagamento com o banco. O schema já declarava
+`ON DELETE CASCADE` em todas as chaves estrangeiras, de modo que remover a linha
+de `usuario` leva embora as nove tabelas dependentes numa transação só. Escrever
+nove `deleteMany` no aplicativo daria o mesmo resultado hoje e um resultado
+errado depois, porque uma tabela nova não entra sozinha nessa lista. A cascata
+entra, desde que a tabela nova a declare, e um teste que varre o catálogo do
+PostgreSQL garante que ela declare.
+
+A segunda foi exigir a senha mesmo numa rota já autenticada. Isso não protege
+contra quem roubou o cookie, que já poderia fazer todo o resto. Protege contra o
+clique acidental, numa operação sem desfazer, e contra requisição forjada de
+outro site, enquanto o token CSRF não existe.
+
+E a conta de demonstração não pode ser excluída. A senha dela é pública por
+projeto, então sem essa trava qualquer pessoa apagaria a demonstração durante uma
+avaliação.
+
+**Não é exclusão lógica**, e o contraste com `desativarMedicamento` é proposital.
+Lá o histórico de doses sobrevive porque é dado do usuário e tem valor clínico.
+Aqui o requisito é o oposto: o dado precisa deixar de existir.
+
+**O que o Prisma quase cobrou.** A função de remover usa
+`deleteMany({ where: { id } })`, e o Prisma remove do filtro todo campo
+`undefined`. Um `id` ausente deixaria o `where` vazio e apagaria a tabela de
+usuários inteira, levando o banco junto pela cascata. É a mesma armadilha que
+custou o vazamento de sinalizações, com um preço bem maior. A guarda
+`exigirUsuario` entra na primeira linha, e um teste prova que a chamada é
+recusada antes de tocar no banco.
 
 ## Convenções
 
