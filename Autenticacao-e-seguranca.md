@@ -1,0 +1,101 @@
+# Autenticação e segurança
+
+Esta página diz o que está protegido **e o que não está**. A segunda parte é a
+que importa quando alguém pergunta.
+
+## O que protege hoje
+
+**Transporte.** TLS com certificado Let's Encrypt e renovação automática. HSTS
+com validade de 30 dias.
+
+**Senha.** bcrypt com custo 10, que gera e embute um sal próprio por senha. Duas
+contas com a mesma senha produzem hashes diferentes. Mínimo de 8 caracteres no
+cadastro.
+
+**Sessão.** Token assinado em HS256, guardado em cookie `httpOnly`, o que impede
+o JavaScript da página de lê-lo, com `SameSite=Lax`, marca `Secure` sob HTTPS e
+validade de 7 dias. O algoritmo é fixado na verificação, então um token
+apresentado como não assinado é recusado.
+
+**Autorização.** Todas as rotas sob `/api/` exigem sessão, com cinco exceções
+deliberadas: `GET /api/saude`, de que o monitor externo depende, e as quatro
+rotas de autenticação. Os dados são isolados por conta, com teste que grava em
+duas e confere que nenhuma lê a outra.
+
+**Enumeração de contas.** Senha errada e e-mail inexistente produzem a mesma
+resposta e levam o mesmo tempo, porque uma comparação de hash é executada também
+quando a conta não existe. Sem isso, a diferença de tempo denunciaria quais
+endereços estão cadastrados.
+
+**Força bruta.** Limite de tentativas por conta e por origem. Ver abaixo.
+
+**Injeção de SQL.** Não existe consulta crua no projeto. Tudo passa pelo Prisma,
+que parametriza.
+
+**Cabeçalhos.** `helmet` com CSP, `X-Frame-Options`, `X-Content-Type-Options`,
+`Referrer-Policy` e HSTS. O `X-Powered-By` está desligado.
+
+## Limite de tentativas
+
+Janela de 15 minutos. Dez falhas por conta, sessenta por origem. Só falhas
+contam, e o acerto zera o contador da conta.
+
+Três decisões dentro disso:
+
+**O contador por e-mail conta o endereço digitado, exista a conta ou não.** Se
+só contasse para contas existentes, o próprio limite viraria enumerador.
+
+**O acerto limpa o contador da conta, mas não o da origem.** Caso contrário um
+atacante com uma conta válida própria zeraria o contador do IP a cada dez
+tentativas.
+
+**A conta de demonstração é isenta do limite por conta**, configurada em
+`CONTA_PUBLICA`. A senha dela é pública por projeto, então o limite não protege
+nada ali, e em compensação permitiria que dez erros de digitação trancassem a
+demonstração. O limite por origem continua valendo para ela. Sem a variável
+configurada, nenhuma conta é isenta.
+
+O contador vive em memória, com teto de chaves e descarte das mais antigas, para
+que ninguém faça o processo consumir memória tentando entrar com um milhão de
+endereços inventados. Reinício do serviço zera a contagem.
+
+## O que NÃO protege
+
+**A CSP aceita código embutido.** A página tem estilo e script embutidos e 28
+atributos `onclick`. A política fecha tudo em `'self'`, o que bloqueia script
+externo injetado e conexão para fora, mas `script-src` ainda inclui
+`'unsafe-inline'`. Ou seja, ela **não** protege contra injeção inline. Tornar a
+política rigorosa exige extrair o script e trocar os `onclick` por ouvintes de
+evento.
+
+**Não há token CSRF.** O `SameSite=Lax` cobre o caso comum, porque o navegador
+não envia o cookie numa requisição vinda de outro site, mas é mitigação, não
+defesa em camadas.
+
+**Não há verificação de e-mail.** Qualquer endereço serve para cadastrar.
+
+**Não há recuperação de senha.** Quem esquece a senha perde a conta. A §5.1 da
+RFC lista o serviço de e-mail como previsto e não implementado.
+
+**Não há registro de acesso.** Sem trilha para auditoria nem para investigar
+incidente.
+
+**Não há exclusão de dados a pedido.** É o RF16, ainda em aberto, e é o item de
+LGPD mais concreto da lista.
+
+**A senha definida direto no banco não passa pela política.** Trocar o hash via
+SQL contorna a exigência de 8 caracteres. É operação administrativa, mas vale
+saber.
+
+**As dependências de desenvolvimento têm avisos.** O `npm audit` aponta seis,
+todos em `prisma` e `vitest`, nenhum em pacote carregado pelo processo em
+produção.
+
+## A conta de demonstração
+
+`demo@marea.app` é pública por decisão de projeto, com credenciais divulgadas
+junto do trabalho, para que avaliadores e visitantes percorram a aplicação. Ela
+guarda dados fabricados, não informação de pessoa nenhuma.
+
+Se algum dia ela guardar dado real, essa decisão precisa ser revista junto com a
+isenção do limite de tentativas.
